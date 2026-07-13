@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR Sara Thai Game: ตามล่าลูกโป่งสระโอ</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Itim and Mali -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Itim&family=Mali:wght@400;700&display=swap" rel="stylesheet">
+
+  <!-- MediaPipe Hands CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      font-family: 'Mali', 'Itim', cursive, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    
+    /* อนิเมชั่นเมฆลอยเลื่อนไหว */
+    @keyframes floatCloud {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(120vw); }
+    }
+    .cloud-slow {
+      animation: floatCloud 35s linear infinite;
+    }
+    .cloud-fast {
+      animation: floatCloud 22s linear infinite;
+    }
+    .cloud-mid {
+      animation: floatCloud 28s linear infinite;
+    }
+
+    /* สไตล์ปุ่มแบบกดแล้วยุบมีมิติ (3D Button Effect) */
+    .btn-3d {
+      transition: all 0.1s ease;
+      box-shadow: 0 8px 0px #1e3a8a, 0 15px 20px rgba(0,0,0,0.3);
+    }
+    .btn-3d:active {
+      transform: translateY(6px);
+      box-shadow: 0 2px 0px #1e3a8a, 0 5px 10px rgba(0,0,0,0.3);
+    }
+
+    /* ป้ายตัวหนังสือขอบหนาให้อ่านง่าย */
+    .stroke-text {
+      text-shadow: 
+        -2px -2px 0 #000,  
+         2px -2px 0 #000,
+        -2px  2px 0 #000,
+         2px  2px 0 #000,
+        -3px  0px 0 #000,
+         3px  0px 0 #000,
+         0px  3px 0 #000,
+         0px -3px 0 #000;
+    }
+    .stroke-white {
+      text-shadow: 
+        -2px -2px 0 #fff,  
+         2px -2px 0 #fff,
+        -2px  2px 0 #fff,
+         2px  2px 0 #fff;
+    }
+
+    /* อนิเมชั่นรูปพยัญชนะลอยขึ้นลงแบบ 3D นุ่มนวล */
+    @keyframes floatConsonant {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-15px) scale(1.05); }
+    }
+    .animate-float-3d {
+      animation: floatConsonant 2.5s ease-in-out infinite;
+    }
+
+    /* อนิเมชั่นเงาด้านล่างพยัญชนะที่ปรับสัดส่วนตามการลอยตัว */
+    @keyframes shadowPulse {
+      0%, 100% { transform: scaleX(1); opacity: 0.4; filter: blur(3px); }
+      50% { transform: scaleX(0.6); opacity: 0.15; filter: blur(5px); }
+    }
+    .animate-shadow-3d {
+      animation: shadowPulse 2.5s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-gradient-to-b from-sky-300 via-sky-200 to-emerald-100 min-h-screen relative overflow-hidden">
+
+  <!-- ================= BACKGROUND CLOUDS ================= -->
+  <div class="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+    <div class="absolute top-12 left-0 cloud-slow opacity-60">
+      <div class="w-40 h-16 bg-white rounded-full filter blur-sm relative">
+        <div class="w-20 h-20 bg-white rounded-full absolute -top-8 left-8"></div>
+        <div class="w-24 h-24 bg-white rounded-full absolute -top-10 left-20"></div>
+      </div>
+    </div>
+    <div class="absolute top-36 left-0 cloud-mid opacity-40">
+      <div class="w-48 h-18 bg-white rounded-full filter blur-sm relative">
+        <div class="w-24 h-24 bg-white rounded-full absolute -top-10 left-10"></div>
+        <div class="w-20 h-20 bg-white rounded-full absolute -top-6 left-24"></div>
+      </div>
+    </div>
+    <div class="absolute top-80 left-0 cloud-fast opacity-50">
+      <div class="w-36 h-12 bg-white rounded-full filter blur-sm relative">
+        <div class="w-16 h-16 bg-white rounded-full absolute -top-6 left-6"></div>
+        <div class="w-16 h-16 bg-white rounded-full absolute -top-6 left-16"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= AR CAMERA & OVERLAY CANVAS ================= -->
+  <!-- วิดีโอจับภาพมือ ซ่อนไว้ประมวลผลหลังบ้าน -->
+  <video id="webcam" class="hidden" autoplay playsinline></video>
+  <!-- คอนเทนเนอร์ Canvas แสดงผลการเล่นและกล้อง (Mirror) -->
+  <div class="absolute inset-0 w-full h-full z-10 pointer-events-auto">
+    <canvas id="gameCanvas" class="w-full h-full block"></canvas>
+  </div>
+
+  <!-- ================= USER INTERFACE (HTML HUD OVERLAY) ================= -->
+  <div class="absolute inset-0 w-full h-full z-20 pointer-events-none flex flex-col justify-between p-4">
+    
+    <!-- TOP BAR (HUD): แถบคะแนน, ข้อที่ และกล่องคำถาม -->
+    <header class="w-full flex flex-col items-center gap-2 md:gap-4 select-none pointer-events-auto">
+      <div class="w-full max-w-4xl flex justify-between items-center px-2">
+        <!-- คะแนน -->
+        <div class="bg-white/80 backdrop-blur-md border-2 border-white rounded-full px-6 py-2 shadow-lg flex items-center gap-2 transform hover:scale-105 transition-transform duration-200">
+          <span class="text-blue-600 font-bold text-lg md:text-xl">คะแนน:</span>
+          <span id="hudScore" class="text-amber-500 font-extrabold text-2xl md:text-3xl stroke-white">0</span>
+        </div>
+        <!-- ข้อที่ -->
+        <div class="bg-white/80 backdrop-blur-md border-2 border-white rounded-full px-6 py-2 shadow-lg flex items-center gap-2 transform hover:scale-105 transition-transform duration-200">
+          <span class="text-blue-600 font-bold text-lg md:text-xl">ข้อที่:</span>
+          <span id="hudProgress" class="text-emerald-500 font-extrabold text-2xl md:text-3xl stroke-white">1/12</span>
+        </div>
+      </div>
+
+      <!-- กล่องโจทย์ภาษาไทย (ปรากฏเมื่อกำลังเล่นเกม) ปรับปรุงให้แสดงพยัญชนะภาพใหญ่โต สมจริง มีมิติ -->
+      <div id="questionBox" class="hidden bg-white/95 border-4 border-pink-400 rounded-3xl px-6 py-4 shadow-2xl text-center transform scale-95 pointer-events-auto max-w-md w-full relative flex flex-col items-center justify-center gap-1">
+        <span class="absolute -top-3 left-4 bg-pink-400 text-white font-bold px-3 py-0.5 rounded-full text-xs">ผสมสระโอ</span>
+        <div class="text-[11px] md:text-xs text-gray-400 font-bold tracking-wide">ถอดคำจากรูปภาพพยัญชนะแล้วผสมสระโอ!</div>
+        
+        <!-- ส่วนแสดงผลสูตรคำตอบขนาดใหญ่ (ภาพพยัญชนะขนาดพิเศษ + สระโอ) -->
+        <div class="flex items-center justify-center gap-6 mt-1 mb-1">
+          <!-- รูปภาพแทนพยัญชนะ (ขยายใหญ่สะดุดตา + เงา 3D ลอยตัว) -->
+          <div class="relative flex flex-col items-center justify-center">
+            <span id="consonantEmoji" class="text-7xl md:text-8xl filter drop-shadow-[0_15px_10px_rgba(0,0,0,0.35)] animate-float-3d transform transition-transform duration-300 hover:scale-110">🍂</span>
+            <!-- เงารองฐานแบบ Soft Shadow ที่เต้นล้อตามความสูงของรูป -->
+            <div class="w-16 h-2 bg-black/20 rounded-full mt-1.5 animate-shadow-3d"></div>
+          </div>
+          
+          <!-- ส่วนเครื่องหมายบวกและสระโอ -->
+          <div class="flex items-center gap-2 select-none">
+            <span class="text-3xl md:text-4xl font-extrabold text-pink-400 animate-pulse">+</span>
+            <span class="text-5xl md:text-6xl font-black text-blue-800 drop-shadow-sm tracking-wide">โ</span>
+            <span class="text-3xl md:text-4xl font-extrabold text-pink-400">=</span>
+            <span class="text-5xl md:text-6xl font-black text-amber-500 drop-shadow-sm animate-bounce">?</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- FOOTER: สถานะกล้องและข้อมูลช่วยเหลือ -->
+    <footer class="w-full flex justify-between items-end text-xs md:text-sm select-none pointer-events-none">
+      <!-- ตัวแจ้งเตือนการใช้งาน AR -->
+      <div id="arStatus" class="bg-black/40 backdrop-blur-sm text-white px-3 py-1.5 rounded-full flex items-center gap-1.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse inline-block" id="arStatusDot"></span>
+        <span id="arStatusText">กำลังโหลดระบบตรวจจับมือ (AR Mode)...</span>
+      </div>
+      <!-- คำแนะนำการเล่นสั้นๆ -->
+      <div class="bg-white/75 backdrop-blur-sm border border-white text-gray-700 px-3 py-1.5 rounded-xl shadow">
+        ใช้ <span class="font-bold text-blue-600">ปลายนิ้วชี้</span> แตะลูกโป่ง หรือ <span class="font-bold text-pink-600">คลิก/ทัช</span> หน้าจอโดยตรง
+      </div>
+    </footer>
+  </div>
+
+  <!-- ================= START SCREEN (หน้าแรก) ================= -->
+  <div id="startScreen" class="absolute inset-0 w-full h-full z-30 flex items-center justify-center p-4 bg-sky-400/20 backdrop-blur-xs">
+    <div class="bg-white/90 backdrop-blur-xl border-4 border-white rounded-[32px] shadow-2xl p-5 md:p-8 max-w-lg w-full max-h-[92vh] overflow-y-auto text-center relative transform transition-all duration-300 scale-100 hover:scale-[1.01] flex flex-col justify-between">
+      
+      <!-- หัวข้อตกแต่งสีสันสดใสแบบ 3D -->
+      <div class="space-y-1 mb-4 select-none">
+        <h1 class="text-2xl md:text-3xl font-black text-white stroke-text tracking-wider transform -rotate-1">
+          AR SARA THAI GAME
+        </h1>
+        <h2 class="text-3xl md:text-4xl font-black text-amber-400 stroke-text tracking-wide transform rotate-1">
+          ตามล่าลูกโป่งสระโอ
+        </h2>
+        <p class="text-pink-600 font-bold text-xs md:text-sm mt-1 drop-shadow-sm">
+          สร้างโดย ครูแคทบุษบา หอมอ่อน
+        </p>
+      </div>
+
+      <!-- บอร์ดกติกาและวิธีการเล่นแบบกระจกโปร่งแสงเข้ม -->
+      <div class="bg-slate-800/80 rounded-2xl p-3.5 text-white text-left text-xs md:text-sm space-y-2.5 mb-4 shadow-inner">
+        <div class="flex items-start gap-2">
+          <span class="text-xl">🎯</span>
+          <div>
+            <p class="font-bold text-amber-300">ภารกิจของคุณหนูๆ:</p>
+            <p class="text-gray-200">แตะลูกโป่งที่มีคำตอบที่ถูกต้อง ผสมพยัญชนะจากภาพที่กำหนดให้เข้ากับ <span class="text-amber-300 font-bold">"สระโอ"</span> ให้ถูกต้องครบ 12 ข้อ!</p>
+          </div>
+        </div>
+        
+        <div class="flex items-start gap-2 border-t border-slate-700/60 pt-2">
+          <span class="text-xl">🖐️</span>
+          <div>
+            <p class="font-bold text-cyan-300">วิธีเล่นเลือกได้ 2 แบบ:</p>
+            <p class="text-gray-200">ยกมือขึ้น ใช้ <span class="text-cyan-300 font-bold">"ปลายนิ้วชี้"</span> แตะที่ลูกโป่ง หรือใช้เมาส์คลิก/ใช้นิ้วแตะหน้าจอสัมผัสโดยตรงได้ทันที</p>
+          </div>
+        </div>
+
+        <div class="flex justify-around items-center pt-2 border-t border-slate-700/60 text-[11px] md:text-xs font-bold text-center">
+          <span class="text-emerald-400 bg-emerald-950/60 px-2.5 py-1 rounded-full">🎈 ตอบถูก +100</span>
+          <span class="text-pink-300 bg-pink-950/60 px-2.5 py-1 rounded-full">💥 ตอบผิด -20 (ครบ 12 ข้อชนะ!)</span>
+        </div>
+      </div>
+
+      <!-- ปุ่มเริ่มเล่น สีขาว ขอบโค้งมน ข้อความสีน้ำเงินตัวหนา -->
+      <button id="btnStart" class="btn-3d w-full py-3 bg-white text-blue-700 text-xl md:text-2xl font-black rounded-full border-4 border-blue-600 tracking-wide hover:bg-blue-50 active:scale-95">
+        เริ่มเกมเลย! 🚀
+      </button>
+
+      <!-- โหมดการเล่นออมซ้อมแสดงเบื้องหลัง -->
+      <div class="mt-3 text-[9px] text-gray-500">
+        *หากไม่ได้รับอนุญาตให้ใช้กล้อง จะเปลี่ยนเป็นโหมดคลิกเมาส์/ทัชสกรีนโดยอัตโนมัติ
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= GAME OVER SCREEN (หน้าจบเกม) ================= -->
+  <div id="gameOverScreen" class="hidden absolute inset-0 w-full h-full z-30 flex items-center justify-center p-4 bg-sky-950/30 backdrop-blur-md">
+    <div class="bg-white/95 backdrop-blur-xl border-4 border-pink-400 rounded-[40px] shadow-2xl p-8 md:p-12 max-w-md w-full text-center relative transform scale-100 animate-bounce-short">
+      
+      <!-- ดาวและมงกุฎรางวัล -->
+      <div class="text-6xl md:text-7xl mb-4 animate-pulse">🏆</div>
+      
+      <h1 class="text-3xl md:text-4xl font-extrabold text-blue-800 mb-2">สุดยอดเลยคนเก่ง!</h1>
+      <p class="text-gray-500 font-bold mb-6 text-sm md:text-base">หนูๆ ทำภารกิจตามล่าลูกโป่งสระโอเรียบร้อยแล้ว</p>
+      
+      <!-- กล่องแสดงผลคะแนนรวม -->
+      <div class="bg-gradient-to-r from-sky-100 to-emerald-100 rounded-3xl p-6 border border-white shadow-inner mb-8">
+        <p class="text-blue-600 font-bold text-lg md:text-xl">คะแนนที่ได้ทั้งหมด</p>
+        <p id="finalScore" class="text-5xl md:text-6xl font-black text-amber-500 stroke-white drop-shadow-md my-2">1,200</p>
+        <p class="text-xs text-gray-500 font-medium">เก่งมากคนเก่ง พร้อมสำหรับความท้าทายรอบถัดไปหรือยัง?</p>
+      </div>
+
+      <!-- ปุ่มเล่นใหม่อีกครั้ง -->
+      <button id="btnRestart" class="btn-3d w-full py-4 bg-gradient-to-r from-emerald-400 to-teal-500 text-white text-xl md:text-2xl font-black rounded-full border-2 border-emerald-300 tracking-wider hover:from-emerald-300 hover:to-teal-400 transform hover:scale-105 active:scale-95">
+        เล่นอีกครั้งกันเถอะ! 🔄
+      </button>
+    </div>
+  </div>
+
+  <!-- ================= SOUND EFFECTS / POPUP SYSTEM (Web Audio API) ================= -->
+  <script>
+    // การจำลองและควบคุมระบบเสียงสังเคราะห์ Web Audio API เพื่อความเสถียร 60FPS โดยไม่ต้องโหลดไฟล์ภายนอก
+    let audioCtx = null;
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    // เสียงลูกโป่งแตก (Pop Sound Effect)
+    function playPopSound() {
+      try {
+        initAudio();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.08);
+        
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.08);
+      } catch (e) { console.warn("Audio Context Error: ", e); }
+    }
+
+    // เสียงตอบถูก (Correct Chime Sound Effect)
+    function playCorrectSound() {
+      try {
+        initAudio();
+        // โน้ตที่ 1
+        const osc1 = audioCtx.createOscillator();
+        const gain1 = audioCtx.createGain();
+        osc1.connect(gain1);
+        gain1.connect(audioCtx.destination);
+        osc1.type = 'triangle';
+        osc1.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+        gain1.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain1.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+        osc1.start();
+        osc1.stop(audioCtx.currentTime + 0.25);
+
+        // โน้ตที่ 2 (ดีเลย์ 100ms)
+        setTimeout(() => {
+          const osc2 = audioCtx.createOscillator();
+          const gain2 = audioCtx.createGain();
+          osc2.connect(gain2);
+          gain2.connect(audioCtx.destination);
+          osc2.type = 'triangle';
+          osc2.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
+          gain2.gain.setValueAtTime(0.15, audioCtx.currentTime + 0.1);
+          gain2.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
+          osc2.start();
+          osc2.stop(audioCtx.currentTime + 0.35);
+        }, 100);
+      } catch (e) { console.warn("Audio Context Error: ", e); }
+    }
+
+    // เสียงตอบผิด (Wrong Buzzer Sound Effect)
+    function playWrongSound() {
+      try {
+        initAudio();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(120, audioCtx.currentTime + 0.35);
+        
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.35);
+      } catch (e) { console.warn("Audio Context Error: ", e); }
+    }
+  </script>
+
+  <!-- ================= GAME CONTROLLER & LOGIC SCRIPT ================= -->
+  <script>
+    // คลังข้อคำถามวิชาภาษาไทย 12 ข้อ หมวดสระ โอ ไม่มีตัวสะกด (แยกรูปพยัญชนะเดี่ยว ๆ เพื่อการเรนเดอร์ขนาดใหญ่สะใจ)
+    const questionBank = [
+      { emoji: "🍂", a: "โบ", w: ["โค", "โจ"] },
+      { emoji: "🐝", a: "โผ", w: ["โป", "โบ"] },
+      { emoji: "⛵", a: "โร", w: ["โน", "โล"] },
+      { emoji: "🐒", a: "โล", w: ["โร", "โน"] },
+      { emoji: "🐀", a: "โน", w: ["โร", "โล"] },
+      { emoji: "🍽️", a: "โจ", w: ["โล", "โส"] }, // รูปจาน
+      { emoji: "🐔", a: "โก", w: ["โด", "โม"] },
+      { emoji: "🐃", a: "โค", w: ["โศ", "โด"] },
+      { emoji: "🐢", a: "โต", w: ["โด", "โค"] },
+      { emoji: "🐍", a: "โง", w: ["โด", "โย"] },
+      { emoji: "👹", a: "โย", w: ["โบ", "โม"] },
+      { emoji: "🥚", a: "โข", w: ["โค", "โท"] }  // รูปไข่
+    ];
+
+    // ข้อมูลจำลองสถานะแอปพลิเคชันหลัก
+    const state = {
+      score: 0,
+      currentQuestionIdx: 0,
+      questionsList: [], // ข้อสอบที่สุ่มสับเปลี่ยนแล้วในรอบนั้น
+      balloons: [],      // อาร์เรย์ลูกโป่งที่ลอยอยู่ในหน้าจอปัจจุบัน
+      particles: [],     // กระดาษปาร์ตี้เฉลิมฉลอง
+      floatingTexts: [], // ข้อความคะแนนลอยตัว
+      active: false,     // สถานะการเล่นเกมอยู่หรือไม่
+      cursor: { x: -100, y: -100, targetX: -100, targetY: -100, active: false } // ตัวชี้เป้าปลายนิ้วชี้
+    };
+
+    // การกำหนดโครงสร้าง Canvas และการปรับขนาดภาพหน้าจอ
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const video = document.getElementById('webcam');
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // รายการสีลูกโป่งไล่เฉด 3D สดใส
+    const balloonColors = [
+      { main: '#ff4d4d', dark: '#cc0000', light: '#ff9999' }, // แดง
+      { main: '#2ecc71', dark: '#27ae60', light: '#a3e4d7' }, // เขียว
+      { main: '#3498db', dark: '#2980b9', light: '#a9cce3' }, // ฟ้า
+      { main: '#f39c12', dark: '#d35400', light: '#f9e79f' }, // ส้ม
+      { main: '#9b59b6', dark: '#8e44ad', light: '#ebdef0' }  // ม่วง
+    ];
+
+    // สุ่มสลับตำแหน่งอาร์เรย์ (Fisher-Yates Shuffle)
+    function shuffleArray(array) {
+      const arr = [...array];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    // เริ่มต้นคำถามข้อถัดไป
+    function setupQuestion() {
+      if (state.currentQuestionIdx >= 12) {
+        endGame();
+        return;
+      }
+
+      // แสดงโจทย์ปัจจุบัน
+      const question = state.questionsList[state.currentQuestionIdx];
+      document.getElementById('questionBox').classList.remove('hidden');
+      
+      // ดึง Emoji ขยายขึ้นมาเรนเดอร์ขนาดใหญ่สะกดอารมณ์เด็ก ๆ
+      const emojiElement = document.getElementById('consonantEmoji');
+      emojiElement.innerText = question.emoji;
+      
+      document.getElementById('hudProgress').innerText = `${state.currentQuestionIdx + 1}/12`;
+
+      // ล้างลูกโป่งชุดเก่า
+      state.balloons = [];
+
+      // เตรียมตัวเลือก (1 ถูก, 2 ผิด) และสุ่มสับเปลี่ยนลำดับปุ่ม
+      const choices = [
+        { text: question.a, isCorrect: true },
+        { text: question.w[0], isCorrect: false },
+        { text: question.w[1], isCorrect: false }
+      ];
+      const shuffledChoices = shuffleArray(choices);
+
+      // คำนวณพิกัดแกน X สำหรับกระจายลูกโป่ง 3 ลูกให้อยู่ห่างกันในแนวนอน
+      const sectionWidth = canvas.width / 4;
+      const radius = Math.min(canvas.width * 0.08, 75); // จำกัดรัศมีให้พอดีกับจอภาพ
+
+      shuffledChoices.forEach((choice, index) => {
+        const posX = sectionWidth * (index + 1) + (Math.random() * 40 - 20);
+        // ให้ลอยขึ้นมาจากนอกขอบจอด้านล่างเล็กน้อย ด้วยความเร็วที่ต่างกันเล็กน้อย
+        const posY = canvas.height + radius + (Math.random() * 100);
+        const speedY = -(1.4 + Math.random() * 1.5); // ความเร็วในการลอยตัวขึ้นบน
+        const color = balloonColors[Math.floor(Math.random() * balloonColors.length)];
+        const swayAmp = 15 + Math.random() * 15; // ขอบเขตความส่ายซ้ายขวา
+        const swayFreq = 0.015 + Math.random() * 0.01; // ความถี่ในการส่าย
+
+        state.balloons.push({
+          x: posX,
+          y: posY,
+          baseX: posX,
+          r: radius,
+          text: choice.text,
+          isCorrect: choice.isCorrect,
+          color: color,
+          vy: speedY,
+          swayAmp: swayAmp,
+          swayFreq: swayFreq,
+          swayTime: Math.random() * 100,
+          popped: false
+        });
+      });
+    }
+
+    // เกิดข้อผิดพลาดกรณีลูกโป่งที่ถูกต้องลอยพ้นขอบบนของจอ ให้สปอนเซ็ตชุดข้อเดิมใหม่ทันที
+    function checkAndRespawnIfNeeded() {
+      const correctBalloon = state.balloons.find(b => b.isCorrect);
+      // หากลูกโป่งคำตอบถูกลอยหายไปเหนือจอแล้วทั้งหมด หรือหลุดไปแล้ว ให้สปอนใหม่
+      if (correctBalloon && correctBalloon.y < -correctBalloon.r) {
+        setupQuestion();
+      }
+    }
+
+    // ================= ANIMATION & COLLISION PROCESSING =================
+
+    // ตรวจหาการชนของ Pointer กับลูกโป่ง
+    function checkCollision(px, py) {
+      if (!state.active) return;
+
+      for (let i = 0; i < state.balloons.length; i++) {
+        const b = state.balloons[i];
+        if (b.popped) continue;
+
+        const dist = Math.hypot(px - b.x, py - b.y);
+        if (dist < b.r) {
+          triggerPop(b);
+          break; // เจาะหนึ่งครั้งได้ทีละลูกโป่งเท่านั้น
+        }
+      }
+    }
+
+    // เอฟเฟกต์การระเบิดของลูกโป่ง
+    function triggerPop(balloon) {
+      balloon.popped = true;
+      playPopSound();
+
+      // สปอนเซอร์เอฟเฟกต์อนุภาคกระจายตัวตามสีลูกโป่ง
+      const numParticles = 40;
+      for (let i = 0; i < numParticles; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2 + Math.random() * 8;
+        state.particles.push({
+          x: balloon.x,
+          y: balloon.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 2, // สเปรย์ออกด้านบนเล็กน้อย
+          size: 4 + Math.random() * 8,
+          color: balloon.color.main,
+          alpha: 1,
+          decay: 0.015 + Math.random() * 0.02
+        });
+      }
+
+      // แสดงผลคะแนนและการเพิ่ม/ลดคะแนน
+      if (balloon.isCorrect) {
+        state.score += 100;
+        playCorrectSound();
+        spawnFloatingText("เก่งมาก! +100", balloon.x, balloon.y - 40, '#2ecc71');
+        
+        // รอเวลาสั้นๆ ก่อนเปลี่ยนไปทำข้อคำถามข้อถัดไป
+        setTimeout(() => {
+          state.currentQuestionIdx++;
+          setupQuestion();
+        }, 1200);
+      } else {
+        state.score = Math.max(0, state.score - 20); // ป้องกันคะแนนติดลบ
+        playWrongSound();
+        spawnFloatingText("อุ๊ย! -20", balloon.x, balloon.y - 40, '#ff4d4d');
+      }
+
+      // อัปเดตแถบ HUD บนหน้าจอทันที
+      document.getElementById('hudScore').innerText = state.score;
+    }
+
+    // สปอนตัวอักษรคะแนนกระดอนลอยตัวขึ้น (Floating Text)
+    function spawnFloatingText(txt, x, y, color) {
+      state.floatingTexts.push({
+        text: txt,
+        x: x,
+        y: y,
+        vy: -1.5,
+        alpha: 1,
+        color: color
+      });
+    }
+
+    // อัปเดตตำแหน่งและการขับเคลื่อนทางฟิสิกส์ต่างๆ ในเกม
+    function updatePhysics() {
+      // 1. ขับเคลื่อนลูกโป่งลอยฟ้า
+      state.balloons.forEach(b => {
+        b.swayTime += b.swayFreq;
+        b.x = b.baseX + Math.sin(b.swayTime) * b.swayAmp;
+        b.y += b.vy;
+      });
+
+      // 2. ขับเคลื่อนละอองกระดาษระเบิด
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.2; // แรงโน้มถ่วงธรรมชาติ
+        p.alpha -= p.decay;
+        if (p.alpha <= 0) {
+          state.particles.splice(i, 1);
+        }
+      }
+
+      // 3. ขับเคลื่อนข้อความคะแนนลอยตัว
+      for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+        const t = state.floatingTexts[i];
+        t.y += t.vy;
+        t.alpha -= 0.015;
+        if (t.alpha <= 0) {
+          state.floatingTexts.splice(i, 1);
+        }
+      }
+
+      // 4. คำนวณความสมูทสมดุลตำแหน่งเป้าชี้ปลายนิ้ว (Low-pass Filter 0.65)
+      if (state.cursor.active) {
+        state.cursor.x = state.cursor.x * 0.35 + state.cursor.targetX * 0.65;
+        state.cursor.y = state.cursor.y * 0.35 + state.cursor.targetY * 0.65;
+        // ทำการตรวจจับการชนปลายนิ้วกับลูกโป่งทันที
+        checkCollision(state.cursor.x, state.cursor.y);
+      }
+    }
+
+    // ================= DRAWING METHODS (CANVAS REPLAY) =================
+
+    // วาดลูกโป่งสไตล์ 3D เสมือนจริง
+    function drawBalloon(ctx, b) {
+      if (b.popped) return;
+
+      ctx.save();
+      
+      // 1. วาดเส้นเชือกลื่นไหว
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y + b.r);
+      // ออกแบบคลื่นเชือกแบบคลื่นพริ้วไหว
+      const waveOffset = Math.sin(b.swayTime * 2) * 8;
+      ctx.quadraticCurveTo(b.x + waveOffset, b.y + b.r + b.r * 0.5, b.x, b.y + b.r * 2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // 2. วาดปากต่อหางลูกโป่งด้านล่าง
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y + b.r - 2);
+      ctx.lineTo(b.x - 12, b.y + b.r + 10);
+      ctx.lineTo(b.x + 12, b.y + b.r + 10);
+      ctx.closePath();
+      ctx.fillStyle = b.color.dark;
+      ctx.fill();
+
+      // 3. ไล่เฉดสีเพื่อสร้างมิติ 3D (Radial Gradient)
+      const grad = ctx.createRadialGradient(
+        b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.1,
+        b.x, b.y, b.r
+      );
+      grad.addColorStop(0, b.color.light);
+      grad.addColorStop(0.3, b.color.main);
+      grad.addColorStop(1, b.color.dark);
+
+      // วาดโครงรูปไข่ของลูกโป่ง
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y, b.r * 0.9, b.r, 0, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.15)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 8;
+      ctx.fill();
+      ctx.shadowColor = 'transparent'; // รีเซ็ตเงา
+
+      // 4. จุดกระทบของมุมแสงสะท้อนทรงกลมกระจกด้านบนซ้าย
+      ctx.beginPath();
+      ctx.ellipse(b.x - b.r * 0.4, b.y - b.r * 0.4, b.r * 0.2, b.r * 0.15, Math.PI / 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+      ctx.fill();
+
+      // 5. วาดอักษรไทยตัวหนาและมีขอบดำเข้ม
+      ctx.font = `bold ${Math.max(28, b.r * 0.65)}px 'Mali', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      
+      // วาดเส้นขอบอักษรดำเพื่อให้เด่นชัดสะดุดตาเด็ก
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 6;
+      ctx.strokeText(b.text, b.x, b.y);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(b.text, b.x, b.y);
+
+      ctx.restore();
+    }
+
+    // วาดละอองสีปาร์ตี้ฉลองแตกตัว
+    function drawParticles(ctx) {
+      ctx.save();
+      state.particles.forEach(p => {
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // วาดคะแนนลอยตัวบับเบิล
+    function drawFloatingTexts(ctx) {
+      ctx.save();
+      state.floatingTexts.forEach(t => {
+        ctx.globalAlpha = t.alpha;
+        ctx.font = "bold 26px 'Mali', sans-serif";
+        ctx.textAlign = 'center';
+        
+        // วาดเส้นขอบสีขาว
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5;
+        ctx.strokeText(t.text, t.x, t.y);
+
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.x, t.y);
+      });
+      ctx.restore();
+    }
+
+    // วาดไอคอนเป้าติดตามพิกัดนิ้ว AR (Cursor)
+    function drawCursor(ctx) {
+      if (!state.cursor.active) return;
+
+      ctx.save();
+      // วงกลมเหลืองสะท้อนแสงโปร่งแสงชั้นนอก
+      ctx.beginPath();
+      ctx.arc(state.cursor.x, state.cursor.y, 22, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 235, 59, 0.4)';
+      ctx.strokeStyle = 'rgba(255, 235, 59, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fill();
+
+      // วงกลมแกนแดงนำสายตาเป้าศูนย์กลางชั้นใน
+      ctx.beginPath();
+      ctx.arc(state.cursor.x, state.cursor.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff1744';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // ================= LOOP GAME ANIMATION CORE =================
+    function gameLoop() {
+      // 1. เคลียร์เฟรมหลัก
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 2. วาดภาพจากเว็บแคมถอยเป็นฉากหลัง (ถ้าพร้อมและเปิดกล้องสำเร็จ)
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        ctx.save();
+        // ฟังก์ชัน Mirror ภาพจากขวาเป็นซ้ายเสมือนกระจกเงา
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        
+        // คำนวณความกว้าง/ความสูงให้คงอัตราส่วนเต็มหน้าจอ (Cover aspect-ratio)
+        const vRatio = video.videoWidth / video.videoHeight;
+        const cRatio = canvas.width / canvas.height;
+        let dWidth, dHeight, dx, dy;
+
+        if (vRatio > cRatio) {
+          dHeight = canvas.height;
+          dWidth = canvas.height * vRatio;
+          dx = (canvas.width - dWidth) / 2;
+          dy = 0;
+        } else {
+          dWidth = canvas.width;
+          dHeight = canvas.width / vRatio;
+          dx = 0;
+          dy = (canvas.height - dHeight) / 2;
+        }
+
+        // วาดภาพวิดีโอจากกล้องลงบน Canvas
+        ctx.drawImage(video, dx, dy, dWidth, dHeight);
+        ctx.restore();
+
+        // ทาบแผ่นฟิล์มโปร่งแสงเพื่อช่วยเพิ่มคอนทราสต์และความสามารถในการสแกนสายตา
+        ctx.fillStyle = 'rgba(239, 246, 255, 0.2)'; // ฟ้าอ่อนโปร่งสบาย
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      // 3. ประมวลผลและวาดส่วนประกอบอื่นๆ
+      if (state.active) {
+        updatePhysics();
+        checkAndRespawnIfNeeded();
+
+        // วาดลูกโป่งทุกลูก
+        state.balloons.forEach(b => drawBalloon(ctx, b));
+
+        // วาดเอฟเฟกต์สะสม
+        drawParticles(ctx);
+        drawFloatingTexts(ctx);
+        drawCursor(ctx);
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // เริ่มต้นระบบอนิเมชั่นลูปหลักทันที
+    gameLoop();
+
+    // ================= MEDIAPIPE HANDS AR TRACKING SETUP =================
+    
+    // ตั้งค่าอินเทอร์เฟซตัวติดตามมือ
+    let handsTracker = null;
+    let cameraInstance = null;
+
+    async function initARTracking() {
+      const arStatusText = document.getElementById('arStatusText');
+      const arStatusDot = document.getElementById('arStatusDot');
+
+      // ตรวจสอบการเข้าถึงกล้องเบื้องต้นเพื่อความเงียบเชียบและเสถียร ป้องกันการแจ้งเตือน Error บน Console หากไม่มีกล้อง
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          disableARMode("เบราว์เซอร์ไม่รองรับกล้อง");
+          return;
+        }
+        
+        // ทดสอบดึงสัญญาณกล้องวิดีโออย่างเป็นมิตร
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        // ปิดสตรีมทดสอบทันทีเพื่อเตรียมสิทธิ์ให้กับโปรเซส MediaPipe ตัวจริง
+        stream.getTracks().forEach(track => track.stop());
+      } catch (err) {
+        console.warn("ไม่พบกล้องหรือถูกปฏิเสธสิทธิ์การเข้าถึง: ", err);
+        disableARMode("ไม่พบอุปกรณ์กล้องในโหมด AR");
+        return;
+      }
+
+      try {
+        handsTracker = new Hands({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        handsTracker.setOptions({
+          maxNumHands: 1,
+          modelComplexity: 0, // สลับลดความหน่วงในเครื่องระดับเริ่มต้น (60FPS สำหรับเด็กๆ)
+          minDetectionConfidence: 0.55,
+          minTrackingConfidence: 0.55
+        });
+
+        handsTracker.onResults(onHandResults);
+
+        // ดึงอุปกรณ์กล้องเว็บแคมใช้งาน
+        cameraInstance = new Camera(video, {
+          onFrame: async () => {
+            if (state.active) {
+              await handsTracker.send({ image: video });
+            }
+          },
+          width: 640,
+          height: 480
+        });
+
+        cameraInstance.start()
+          .then(() => {
+            arStatusText.innerText = "เปิดโหมดกล้อง AR สำเร็จแล้ว!";
+            arStatusDot.classList.remove('bg-amber-500');
+            arStatusDot.classList.add('bg-emerald-500');
+          })
+          .catch((err) => {
+            console.warn("ไม่สามารถรันกล้องเว็บแคมได้: ", err);
+            disableARMode("ปฏิเสธสิทธิ์การเข้าถึงกล้อง");
+          });
+
+      } catch (err) {
+        console.error("MediaPipe หรือไลบรารี AR มีปัญหา: ", err);
+        disableARMode("ระบบกล้องขัดข้อง");
+      }
+    }
+
+    function disableARMode(reason) {
+      const arStatusText = document.getElementById('arStatusText');
+      const arStatusDot = document.getElementById('arStatusDot');
+      arStatusText.innerText = `โหมดสัมผัสทางเลือก (${reason})`;
+      arStatusDot.classList.remove('bg-amber-500', 'bg-emerald-500');
+      arStatusDot.classList.add('bg-red-500');
+      state.cursor.active = false;
+    }
+
+    // ประมวลผลลัพธ์พิกัดจากกล้อง AR
+    function onHandResults(results) {
+      if (!state.active) return;
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        // ใช้พิกัดของมือที่ระบุอันแรกสุด
+        const landmarks = results.multiHandLandmarks[0];
+        
+        // Landmark 8 คือ ปลายนิ้วชี้ (INDEX_FINGER_TIP)
+        const indexTip = landmarks[8];
+
+        if (indexTip) {
+          // พิกัดแกน X ต้องสลับด้าน (1 - x) เพื่อให้สอดรับกับการ Mirror หน้าจออย่างสมบูรณ์แบบ
+          state.cursor.targetX = (1 - indexTip.x) * canvas.width;
+          state.cursor.targetY = indexTip.y * canvas.height;
+          state.cursor.active = true;
+          return;
+        }
+      }
+      
+      // หากมองไม่เห็นพิกัดนิ้วชี้บนจอภาพ ให้ซ่อนตัวชี้เป้าชั่วคราว
+      state.cursor.active = false;
+    }
+
+    // ================= TOUCH & MOUSE FALLBACK CONTROL =================
+    
+    function handleScreenInteraction(clientX, clientY) {
+      initAudio(); // ดึงการเข้าถึงเสียงปลุกจาก Touch/Interaction
+      if (!state.active) return;
+
+      // ตรวจหาการเจาะลูกโป่งในบริเวณพิกัดการคลิก/สัมผัส
+      checkCollision(clientX, clientY);
+    }
+
+    // การเชื่อมโยงสัญญาณเมาส์และทัชสกรีนโดยตรง
+    canvas.addEventListener('mousedown', (e) => {
+      handleScreenInteraction(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches[0]) {
+        handleScreenInteraction(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    // ================= SCREEN TRANSITION CONTROLLER =================
+
+    // เริ่มเล่นเกมใหม่
+    function startGame() {
+      initAudio();
+      document.getElementById('startScreen').classList.add('hidden');
+      document.getElementById('gameOverScreen').classList.add('hidden');
+      
+      state.score = 0;
+      state.currentQuestionIdx = 0;
+      document.getElementById('hudScore').innerText = "0";
+
+      // ทำการสุ่มข้อสอบ 12 ข้อทั้งหมด
+      state.questionsList = shuffleArray(questionBank);
+      
+      state.active = true;
+      setupQuestion();
+
+      // สตาร์ตการทำงานตรวจจับกล้องทันทีถ้าพร้อม
+      if (!cameraInstance) {
+        initARTracking();
+      }
+    }
+
+    // จบการทำงานของเกม
+    function endGame() {
+      state.active = false;
+      document.getElementById('questionBox').classList.add('hidden');
+      document.getElementById('gameOverScreen').classList.remove('hidden');
+      document.getElementById('finalScore').innerText = state.score;
+    }
+
+    // เชื่อมต่อการคลิกปุ่มเริ่มเกมต่าง ๆ
+    document.getElementById('btnStart').addEventListener('click', startGame);
+    document.getElementById('btnRestart').addEventListener('click', startGame);
+
+  </script>
+</body>
+</html>
